@@ -1,0 +1,339 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<title>Predict the Winner – Árvore de Execução</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #07071a;
+    --surface: rgba(255,255,255,0.04);
+    --border: rgba(255,255,255,0.08);
+    --text: #e2e8f0;
+    --muted: #64748b;
+    --computed: #6366f1;
+    --base: #10b981;
+    --memo: #f59e0b;
+    --chosen-edge: #a78bfa;
+  }
+  * { margin:0; padding:0; box-sizing:border-box; }
+  body { font-family:'Inter',sans-serif; background:var(--bg); color:var(--text); min-height:100vh; display:flex; flex-direction:column; }
+
+  header {
+    padding:18px 28px; border-bottom:1px solid var(--border);
+    background:rgba(255,255,255,0.02);
+    display:flex; align-items:center; gap:14px;
+  }
+  .badge { background:linear-gradient(135deg,#6366f1,#8b5cf6); color:#fff; padding:3px 12px; border-radius:20px; font-size:12px; font-weight:700; }
+  h1 { font-size:18px; font-weight:700; background:linear-gradient(135deg,#e2e8f0,#818cf8); -webkit-background-clip:text; -webkit-text-fill-color:transparent; }
+
+  .toolbar {
+    display:flex; align-items:center; gap:10px; padding:14px 28px;
+    border-bottom:1px solid var(--border); background:rgba(255,255,255,0.01); flex-wrap:wrap;
+  }
+  label { font-size:13px; color:var(--muted); }
+  input[type=text] {
+    background:var(--surface); border:1px solid var(--border); color:var(--text);
+    padding:7px 12px; border-radius:8px; font-family:'JetBrains Mono',monospace;
+    font-size:13px; outline:none; width:200px; transition:border-color .2s;
+  }
+  input[type=text]:focus { border-color:var(--computed); }
+  .btn {
+    background:linear-gradient(135deg,#6366f1,#8b5cf6); color:#fff; border:none;
+    padding:7px 18px; border-radius:8px; font-family:'Inter',sans-serif;
+    font-size:13px; font-weight:600; cursor:pointer; transition:opacity .2s,transform .1s;
+  }
+  .btn:hover { opacity:.88; transform:translateY(-1px); }
+  .btn-sec { background:var(--surface); border:1px solid var(--border); color:var(--text); }
+  .step-info { font-family:'JetBrains Mono',monospace; font-size:12px; color:var(--muted); margin-left:auto; }
+
+  .result-bar {
+    padding:10px 28px; font-size:13px; display:flex; align-items:center; gap:16px;
+    border-bottom:1px solid var(--border);
+  }
+  .win  { color:#10b981; background:rgba(16,185,129,.12); border:1px solid rgba(16,185,129,.25); padding:3px 12px; border-radius:6px; font-weight:600; }
+  .lose { color:#ef4444; background:rgba(239,68,68,.12); border:1px solid rgba(239,68,68,.25); padding:3px 12px; border-radius:6px; font-weight:600; }
+
+  .canvas-wrap { flex:1; overflow:auto; padding:28px; }
+  svg { display:block; margin:0 auto; }
+
+  .legend {
+    display:flex; gap:20px; padding:12px 28px;
+    border-top:1px solid var(--border); background:rgba(255,255,255,0.01);
+  }
+  .leg { display:flex; align-items:center; gap:7px; font-size:12px; color:var(--muted); }
+  .leg-dot { width:12px; height:12px; border-radius:3px; }
+</style>
+</head>
+<body>
+
+<header>
+  <span class="badge">486</span>
+  <h1>Predict the Winner — Árvore de Execução</h1>
+</header>
+
+<div class="toolbar">
+  <label>Array:</label>
+  <input type="text" id="arr-input" value="1, 5, 2">
+  <button class="btn" id="btn-run">▶ Executar</button>
+  <button class="btn btn-sec" id="btn-step">Próximo passo</button>
+  <button class="btn btn-sec" id="btn-reset">↺ Reset</button>
+  <span class="step-info" id="step-info">—</span>
+</div>
+
+<div class="result-bar" id="result-bar" style="display:none"></div>
+
+<div class="canvas-wrap">
+  <svg id="svg"></svg>
+</div>
+
+<div class="legend">
+  <div class="leg"><div class="leg-dot" style="background:rgba(99,102,241,.4);border:1px solid #6366f1"></div>Calculado (recursão)</div>
+  <div class="leg"><div class="leg-dot" style="background:rgba(16,185,129,.4);border:1px solid #10b981"></div>Caso base</div>
+  <div class="leg"><div class="leg-dot" style="background:rgba(245,158,11,.4);border:1px solid #f59e0b"></div>Memo (cache hit)</div>
+  <div class="leg" style="margin-left:16px"><div style="width:24px;height:3px;background:#a78bfa;border-radius:2px"></div>Melhor escolha</div>
+</div>
+
+<script>
+const NW = 120, NH = 56, HGAP = 28, VGAP = 72;
+
+let nums = [], tree = null, allNodes = [], step = 0, animTimer = null;
+
+function buildTree(s, e, memo = {}) {
+  const key = `${s}-${e}`;
+  if (key in memo) return { s, e, value: memo[key], type: 'memo', key, children: [] };
+  if (s === e) { memo[key] = nums[s]; return { s, e, value: nums[s], type: 'base', key, children: [] }; }
+  const L = buildTree(s + 1, e, memo);
+  const R = buildTree(s, e - 1, memo);
+  const pL = nums[s] - L.value;
+  const pR = nums[e] - R.value;
+  const value = Math.max(pL, pR);
+  memo[key] = value;
+  return {
+    s, e, value, type: 'computed', key,
+    pL, pR, chosen: pL >= pR ? 'left' : 'right',
+    children: [
+      { node: L, side: 'left',  label: `pega ${nums[s]}  →  ${nums[s]}−(${L.value})=${pL}` },
+      { node: R, side: 'right', label: `pega ${nums[e]}  →  ${nums[e]}−(${R.value})=${pR}` }
+    ]
+  };
+}
+
+function countLeaves(n) {
+  if (!n.children || n.children.length === 0) return 1;
+  return n.children.reduce((a, c) => a + countLeaves(c.node), 0);
+}
+
+function layout(node, x, depth) {
+  const leaves = countLeaves(node);
+  node.cx = x + (leaves * (NW + HGAP)) / 2;
+  node.cy = depth * (NH + VGAP) + NH / 2 + 20;
+  let cx = x;
+  for (const child of (node.children || [])) {
+    const cl = countLeaves(child.node);
+    layout(child.node, cx, depth + 1);
+    cx += cl * (NW + HGAP);
+  }
+}
+
+function collectDFS(node, list) {
+  list.push(node);
+  for (const c of (node.children || [])) collectDFS(c.node, list);
+}
+
+function svgBounds(node) {
+  let maxX = 0, maxY = 0;
+  const walk = n => {
+    maxX = Math.max(maxX, n.cx + NW / 2);
+    maxY = Math.max(maxY, n.cy + NH / 2);
+    (n.children || []).forEach(c => walk(c.node));
+  };
+  walk(node);
+  return { w: maxX + 40, h: maxY + 40 };
+}
+
+function colorOf(type) {
+  return type === 'base' ? '#10b981' : type === 'memo' ? '#f59e0b' : '#6366f1';
+}
+
+function renderAll() {
+  const svg = document.getElementById('svg');
+  const { w, h } = svgBounds(tree);
+  svg.setAttribute('width', w); svg.setAttribute('height', h);
+  svg.innerHTML = '';
+
+  const defs = `<defs>
+    <filter id="glow"><feGaussianBlur stdDeviation="3" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+    <marker id="arr" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto">
+      <path d="M0,0 L0,6 L8,3 z" fill="#475569"/>
+    </marker>
+    <marker id="arr-chosen" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto">
+      <path d="M0,0 L0,6 L8,3 z" fill="#a78bfa"/>
+    </marker>
+  </defs>`;
+  svg.innerHTML = defs;
+
+  // edges first
+  const walk = node => {
+    for (const child of (node.children || [])) {
+      const isChosen = node.chosen === child.side;
+      const color = isChosen ? '#a78bfa' : '#334155';
+      const markerEnd = isChosen ? 'url(#arr-chosen)' : 'url(#arr)';
+      const x1 = node.cx, y1 = node.cy + NH / 2;
+      const x2 = child.node.cx, y2 = child.node.cy - NH / 2;
+      const my = (y1 + y2) / 2;
+
+      const g = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+      g.setAttribute('class', 'edge');
+      g.setAttribute('opacity', '0');
+      g.dataset.nodeKey = child.node.key + (child.node.type === 'memo' ? '-m' : '');
+
+      const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      path.setAttribute('d', `M${x1},${y1} C${x1},${my} ${x2},${my} ${x2},${y2}`);
+      path.setAttribute('stroke', color);
+      path.setAttribute('stroke-width', isChosen ? '2.5' : '1.5');
+      path.setAttribute('fill', 'none');
+      path.setAttribute('marker-end', markerEnd);
+
+      // edge label
+      const lx = (x1 + x2) / 2 + (child.side === 'left' ? -10 : 10);
+      const ly = my;
+      const txt = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+      txt.setAttribute('x', lx); txt.setAttribute('y', ly);
+      txt.setAttribute('text-anchor', child.side === 'left' ? 'end' : 'start');
+      txt.setAttribute('font-family', 'JetBrains Mono, monospace');
+      txt.setAttribute('font-size', '10');
+      txt.setAttribute('fill', isChosen ? '#a78bfa' : '#475569');
+      txt.textContent = child.label;
+
+      g.appendChild(path); g.appendChild(txt);
+      svg.appendChild(g);
+      walk(child.node);
+    }
+  };
+  walk(tree);
+
+  // nodes
+  const walkN = node => {
+    const c = colorOf(node.type);
+    const g = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+    g.setAttribute('class', 'node');
+    g.setAttribute('opacity', '0');
+    g.dataset.nodeKey = node.key + (node.type === 'memo' ? '-m' : '');
+
+    const rx = node.cx - NW / 2, ry = node.cy - NH / 2;
+
+    // glow rect
+    const glowRect = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+    glowRect.setAttribute('x', rx - 2); glowRect.setAttribute('y', ry - 2);
+    glowRect.setAttribute('width', NW + 4); glowRect.setAttribute('height', NH + 4);
+    glowRect.setAttribute('rx', '12'); glowRect.setAttribute('fill', c);
+    glowRect.setAttribute('opacity', '0.12'); glowRect.setAttribute('filter', 'url(#glow)');
+
+    const rect = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+    rect.setAttribute('x', rx); rect.setAttribute('y', ry);
+    rect.setAttribute('width', NW); rect.setAttribute('height', NH);
+    rect.setAttribute('rx', '10');
+    rect.setAttribute('fill', `rgba(${c === '#6366f1' ? '99,102,241' : c === '#10b981' ? '16,185,129' : '245,158,11'},.15)`);
+    rect.setAttribute('stroke', c); rect.setAttribute('stroke-width', '1.5');
+
+    const label = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+    label.setAttribute('x', node.cx); label.setAttribute('y', node.cy - 8);
+    label.setAttribute('text-anchor', 'middle');
+    label.setAttribute('font-family', 'JetBrains Mono, monospace');
+    label.setAttribute('font-size', '11'); label.setAttribute('fill', '#94a3b8');
+    label.textContent = `f(${node.s}, ${node.e})`;
+
+    const val = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+    val.setAttribute('x', node.cx); val.setAttribute('y', node.cy + 12);
+    val.setAttribute('text-anchor', 'middle');
+    val.setAttribute('font-family', 'JetBrains Mono, monospace');
+    val.setAttribute('font-size', '14'); val.setAttribute('font-weight', '600');
+    val.setAttribute('fill', c);
+    val.textContent = node.type === 'memo' ? `📦 ${node.value}` : `= ${node.value}`;
+
+    g.appendChild(glowRect); g.appendChild(rect);
+    g.appendChild(label); g.appendChild(val);
+    svg.appendChild(g);
+
+    for (const child of (node.children || [])) walkN(child.node);
+  };
+  walkN(tree);
+}
+
+function showStep(i) {
+  const node = allNodes[i];
+  const key = node.key + (node.type === 'memo' ? '-m' : '');
+
+  // reveal node
+  document.querySelectorAll('.node').forEach(el => {
+    if (el.dataset.nodeKey === key) {
+      el.setAttribute('opacity', '1');
+      el.style.transition = 'opacity 0.3s';
+    }
+  });
+
+  // reveal edge leading to this node
+  document.querySelectorAll('.edge').forEach(el => {
+    if (el.dataset.nodeKey === key) {
+      el.setAttribute('opacity', '1');
+      el.style.transition = 'opacity 0.3s';
+    }
+  });
+
+  document.getElementById('step-info').textContent = `Passo ${i + 1} / ${allNodes.length}  →  f(${node.s}, ${node.e}) = ${node.value}  [${node.type}]`;
+}
+
+function run() {
+  const raw = document.getElementById('arr-input').value;
+  nums = raw.split(',').map(x => parseInt(x.trim())).filter(x => !isNaN(x));
+  if (nums.length < 2 || nums.length > 6) {
+    alert('Use entre 2 e 6 números para uma boa visualização!');
+    return;
+  }
+  clearInterval(animTimer);
+  step = 0;
+
+  tree = buildTree(0, nums.length - 1);
+  layout(tree, 20, 0);
+  renderAll();
+
+  allNodes = [];
+  collectDFS(tree, allNodes);
+
+  const win = tree.value >= 0;
+  const bar = document.getElementById('result-bar');
+  bar.style.display = 'flex';
+  bar.innerHTML = `<span>Resultado: bestResult(0,${nums.length-1}) = <strong>${tree.value}</strong></span>
+    <span class="${win ? 'win' : 'lose'}">${win ? '✓ Player 1 VENCE' : '✗ Player 1 PERDE'}</span>
+    <span style="color:var(--muted);font-size:12px">${allNodes.length} chamadas recursivas (${allNodes.filter(n=>n.type==='memo').length} do cache)</span>`;
+
+  document.getElementById('step-info').textContent = `0 / ${allNodes.length} passos`;
+
+  // auto-play
+  animTimer = setInterval(() => {
+    if (step >= allNodes.length) { clearInterval(animTimer); return; }
+    showStep(step++);
+  }, 500);
+}
+
+document.getElementById('btn-run').onclick = run;
+
+document.getElementById('btn-step').onclick = () => {
+  clearInterval(animTimer);
+  if (!tree) run();
+  else if (step < allNodes.length) showStep(step++);
+};
+
+document.getElementById('btn-reset').onclick = () => {
+  clearInterval(animTimer);
+  step = 0;
+  document.querySelectorAll('.node, .edge').forEach(el => el.setAttribute('opacity', '0'));
+  document.getElementById('step-info').textContent = '—';
+};
+
+// start on load
+window.onload = run;
+</script>
+</body>
+</html>
